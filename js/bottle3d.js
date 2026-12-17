@@ -2,10 +2,6 @@
 // Units: 1 = 100 px of the 1024x1536 poster. The bottle stands on y = 0, its front faces +z.
 import * as THREE from './three.module.min.js';
 import { RoomEnvironment } from './RoomEnvironment.js';
-import { EffectComposer } from './pp/EffectComposer.js';
-import { RenderPass } from './pp/RenderPass.js';
-import { UnrealBloomPass } from './pp/UnrealBloomPass.js';
-import { OutputPass } from './pp/OutputPass.js';
 
 const R = 1.13;                       // body radius
 const TAU = Math.PI * 2;
@@ -140,14 +136,9 @@ class Display {
     this.tex = new THREE.CanvasTexture(this.c); this.tex.colorSpace = THREE.SRGBColorSpace; this.tex.anisotropy = 8;
     this.last = '';
   }
-  state(t) {                     // 14 s loop: 22 -> 4 (cool) -> 55 (heat) -> 22, battery charging
-    const p = t % 14, e = (a, b, x) => { x = Math.min(Math.max((x - a) / (b - a), 0), 1); return x * x * (3 - 2 * x); };
-    let temp = 22, col = '#ffffff';
-    if (p < 4) { temp = 22 - 18 * e(.6, 2.6, p); col = p > .6 ? '#7fe3ff' : '#ffffff'; }
-    else if (p < 8.5) { temp = 4 + 51 * e(4.6, 6.6, p); col = p > 4.6 ? '#ffa24a' : '#7fe3ff'; }
-    else { temp = 55 - 33 * e(8.8, 10.8, p); col = p > 10.8 ? '#ffffff' : '#ffa24a'; }
-    const bat = Math.min(4, 2 + Math.floor(e(10.5, 13.2, p) * 2.999)), blink = p > 10.5 && p < 13.2 && (Math.floor(t * 3) % 2 === 0);
-    return { temp: Math.round(temp), col, bat, blink };
+  state() {
+    const temp=this.temp??22;
+    return {temp,col:temp<20?'#70eaff':temp>25?'#ffa24a':'white',bat:Math.ceil((this.charge??50)/25),blink:false};
   }
   draw(t) {
     const s = this.state(t), key = `${s.temp}|${s.col}|${s.bat}|${s.blink}`;
@@ -209,6 +200,7 @@ function buildBottle(display) {
   add(lathe([[R, 5.75], [R, 6.0], [1.12, 6.1, .06], [1.075, 6.2, .05], [1.072, 6.25]]), greenPlain);
   // glowing ring with soft rounded edges
   add(lathe([[1.06, 6.245], [1.076, 6.26, .015], [1.076, 6.4, .015], [1.06, 6.415]]), glow);
+  const fStart=grp.children.length;
   // filter window: dark core, perforated steel sleeve, thick clear wall, black gaskets
   const mm = meshMaps();
   add(new THREE.CylinderGeometry(.8, .8, .8, 96, 1, false), new THREE.MeshStandardMaterial({ color: '#07090a', roughness: 1 }), 6.84);
@@ -217,6 +209,7 @@ function buildBottle(display) {
   add(lathe([[.82, 6.43], [1.05, 6.43, .02], [1.05, 6.47, .02], [.82, 6.47]]), black);
   add(lathe([[.82, 7.22], [1.05, 7.22, .02], [1.05, 7.27, .02], [.82, 7.27]]), black);
   add(lathe([[1.0, 6.46], [1.058, 6.46, .02], [1.058, 7.24, .02], [1.0, 7.24], [1.0, 6.46]]), glass);
+  const cStart=grp.children.length;
   // cap: smooth lid with a seam and generous fillets
   add(lathe([[1.0, 7.26], [1.088, 7.28, .03], [1.09, 7.55, .01], [1.072, 7.58, .008], [1.09, 7.61, .01],
              [1.09, 7.9, .05], [1.03, 8.03, .08], [.45, 8.05, .02], [0, 8.05]]), black);
@@ -236,6 +229,17 @@ function buildBottle(display) {
   const lug = new THREE.Mesh(new THREE.CapsuleGeometry(.11, .26, 8, 24), black); lug.position.set(1.12, 7.68, 0); hgrp.add(lug);
   const lug2 = new THREE.Mesh(new THREE.CapsuleGeometry(.06, .22, 8, 16), black); lug2.position.set(-1.105, 7.48, 0); hgrp.add(lug2);
 
+  const filter=grp.children.slice(fStart,cStart),cap=grp.children.slice(cStart);
+  const opening=add(lathe([[.81,6.41],[.81,6.1],[.02,6.1]]),black);
+  opening.material.side=THREE.DoubleSide;
+  const cartridge=add(new THREE.CylinderGeometry(.83,.83,.025,64),steel,7.22);
+  filter.push(cartridge);
+  for(const part of [...filter,...cap])part.userData.y=part.position.y;
+  display.parts=(a,b)=>{
+    for(const m of filter)m.position.y=m.userData.y+.68*a;
+    for(const m of cap){m.position.y=m.userData.y+1.62*a;m.rotation.y=(m===hgrp?-.75:0)+a*1.6;}
+    glow.emissive.set(b);
+  };
   // front display: dark bezel plate, raised rim, glossy screen
   const dTheta = -0.17, dArc = 1.02, dY0 = (1160 - 893) / 100, dY1 = (1160 - 652) / 100, dMid = (dY0 + dY1) / 2;
   add(new THREE.CylinderGeometry(R + .006, R + .006, dY1 - dY0 + .12, 64, 1, true, dTheta - dArc / 2 - .055, dArc + .11),
@@ -261,8 +265,8 @@ function buildBottle(display) {
 
 // ------------------------------------------------------------------ free rotation (arcball-like, with inertia)
 function makeSpinner(obj, el, { reduce }) {
-  const q = new THREE.Quaternion(), vel = new THREE.Vector2(), upright = new THREE.Quaternion();
-  let dragging = false, last = null, idle = 0, spin = 0;
+  const q = new THREE.Quaternion(), vel = new THREE.Vector2();
+  let dragging = false, last = null;
   const X = new THREE.Vector3(1, 0, 0), Y = new THREE.Vector3(0, 1, 0);
   const rotate = (dx, dy) => {
     q.setFromAxisAngle(Y, dx); obj.quaternion.premultiply(q);
@@ -272,50 +276,36 @@ function makeSpinner(obj, el, { reduce }) {
   el.addEventListener('pointermove', (e) => {
     if (!dragging) return;
     const s = 4.2 / Math.max(el.clientWidth, 1);
-    const dx = (e.clientX - last[0]) * s, dy = (e.clientY - last[1]) * s;
-    last = [e.clientX, e.clientY]; rotate(dx, dy); vel.set(dx, dy); idle = 0;
+    const dx = (e.clientX - last[0]) * s, dy = (obj.userData.solar || e.pointerType === 'touch') ? 0 : (e.clientY - last[1]) * s;
+    last = [e.clientX, e.clientY]; rotate(dx, dy); vel.set(dx,dy).clampLength(0,reduce || obj.userData.solar ? 0 : .012);
   });
   const end = () => { dragging = false; };
   el.addEventListener('pointerup', end); el.addEventListener('pointercancel', end); el.addEventListener('lostpointercapture', end);
   // keyboard: arrows rotate, Home resets
   el.addEventListener('keydown', (e) => {
     const k = { ArrowLeft: [-.15, 0], ArrowRight: [.15, 0], ArrowUp: [0, -.15], ArrowDown: [0, .15] }[e.key];
-    if (k) { rotate(k[0], k[1]); idle = 0; e.preventDefault(); }
-    if (e.key === 'Home') { obj.quaternion.identity(); e.preventDefault(); }
+    if (k) { rotate(k[0], obj.userData.solar ? 0 : k[1]);  e.preventDefault(); }
+    if (e.key === 'Home') { vel.set(0,0); obj.quaternion.identity(); e.preventDefault(); }
   });
-  return function step(dt) {
+  const step = function(dt) {
     if (!dragging) {
-      if (vel.lengthSq() > 1e-7) { rotate(vel.x, vel.y); vel.multiplyScalar(Math.pow(.05, dt)); }
-      idle += dt;
-      if (idle > 2.5 && !reduce) {
-        // ease back to upright (keep the current heading), then spin slowly around the vertical axis
-        const e = new THREE.Euler().setFromQuaternion(obj.quaternion, 'YXZ');
-        upright.setFromEuler(new THREE.Euler(0, e.y, 0, 'YXZ'));
-        obj.quaternion.slerp(upright, 1 - Math.pow(.25, dt));
-        spin = Math.min(spin + dt * .2, .35);
-        q.setFromAxisAngle(Y, spin * dt); obj.quaternion.premultiply(q);
-      } else spin = 0;
+      if (vel.lengthSq() > 1e-7) { rotate(vel.x, vel.y); vel.multiplyScalar(Math.pow(.002, dt)); }
     }
   };
+  step.stop=()=>vel.set(0,0);return step;
 }
 
-// ------------------------------------------------------------------ viewer
-export async function mountBottle(host) {
+export async function mountBottle(host,film=false) {
   const canvas = host.querySelector('canvas');
   let renderer;
   try { renderer = new THREE.WebGLRenderer({ canvas, antialias: true, alpha: true, powerPreference: 'high-performance' }); }
   catch (e) { host.classList.add('no-webgl'); return null; }
-  const dpr = Math.min(window.devicePixelRatio || 1, 2);
+  const dpr = film?1:Math.min(window.devicePixelRatio || 1,1.75);
   renderer.setPixelRatio(dpr);
   renderer.outputColorSpace = THREE.SRGBColorSpace;
   renderer.toneMapping = THREE.ACESFilmicToneMapping; renderer.toneMappingExposure = 1.0;
 
   const scene = new THREE.Scene();
-  scene.background = canvasTex(512, 640, (g, w, h) => {
-    const r = g.createRadialGradient(w / 2, h * .32, 10, w / 2, h * .4, h * .8);
-    r.addColorStop(0, '#1b2b34'); r.addColorStop(.55, '#0f181e'); r.addColorStop(1, '#0a1015');
-    g.fillStyle = r; g.fillRect(0, 0, w, h);
-  });
   const pmrem = new THREE.PMREMGenerator(renderer);
   scene.environment = pmrem.fromScene(new RoomEnvironment(), .04).texture;
   scene.environmentIntensity = .8;
@@ -331,39 +321,47 @@ export async function mountBottle(host) {
   const camera = new THREE.PerspectiveCamera(28, 1, .1, 100);
   camera.position.set(0, 1.4, 21); camera.lookAt(0, 0, 0);
 
-  const composer = new EffectComposer(renderer);
-  composer.addPass(new RenderPass(scene, camera));
-  const bloom = new UnrealBloomPass(new THREE.Vector2(256, 256), .32, .35, .92);
-  composer.addPass(bloom);
-  composer.addPass(new OutputPass());
-
   const reduce = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
   canvas.tabIndex = 0;
-  canvas.style.touchAction = 'none';
+  canvas.style.touchAction = 'pan-y';
   const step = makeSpinner(bottle, canvas, { reduce });
   host.addEventListener('touched', () => host.classList.add('touched'));
-  if (!reduce) bottle.rotation.y = -.5;
+  bottle.rotation.y = -.12;
 
   function resize() {
     const w = host.clientWidth, h = host.clientHeight;
-    renderer.setSize(w, h, false); composer.setPixelRatio(dpr); composer.setSize(w, h);
+    renderer.setSize(w, h, false);
     camera.aspect = w / h;
     camera.position.z = 21 * Math.max(1, .8 / camera.aspect);   // keep the whole bottle in frame
     camera.updateProjectionMatrix();
   }
   new ResizeObserver(resize).observe(host); resize();
 
-  let visible = true, prev = performance.now(), t = 0;
-  new IntersectionObserver(([e]) => { visible = e.isIntersecting; }).observe(host);
-  function frame(now) {
+  let visible=true,prev=performance.now(),lift=0;
+  const api={bottle,display,camera,renderer,scene,open:false,temp:22,charge:50,
+    face(yaw=0){step.stop();bottle.rotation.set(0,yaw,0);},
+    paint(temp,charge,a,zoom=1,cy=0){
+      display.temp=Math.round(temp);display.charge=charge;display.draw(0);
+      display.parts(a,temp>25?'#ff8030':'#52ddff');
+      camera.zoom=zoom;camera.updateProjectionMatrix();camera.position.y=1.4+cy;camera.lookAt(0,cy,0);
+      renderer.render(scene,camera);
+    }
+  };
+  if(film)return api;
+  new IntersectionObserver(([e])=>visible=e.isIntersecting).observe(host);
+  let lastFrame="";
+  function frame(now){
     requestAnimationFrame(frame);
-    const dt = Math.min((now - prev) / 1000, .05); prev = now;
-    if (!visible || document.hidden) return;
-    t += dt; display.draw(t); if (!api.frozen) step(dt);
-    composer.render();
+    const dt=Math.min((now-prev)/1000,.05);prev=now;
+    if(!visible||document.hidden)return;
+    step(dt);
+    api.tick?.(dt,bottle.rotation.y);
+    lift+=(Number(api.open)-lift)*(reduce?1:1-Math.exp(-7*dt));
+    const signature=[...bottle.quaternion.toArray(),camera.aspect,canvas.width,canvas.height,lift,Math.round(api.temp),Math.ceil(api.charge/25)].map(n=>n.toFixed(4)).join('|');
+    if(signature===lastFrame)return;
+    lastFrame=signature;
+    api.paint(api.temp,api.charge,lift,1-.16*lift,.82*lift);
   }
-  const api = { scene, camera, renderer, bottle, display, frozen: false,
-    setPose(yaw, pitch = 0) { this.frozen = true; bottle.quaternion.setFromEuler(new THREE.Euler(pitch, yaw, 0, 'YXZ')); composer.render(); } };
   requestAnimationFrame(frame);
   host.classList.add('ready');
   return api;
