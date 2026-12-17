@@ -29,7 +29,7 @@ export function fox(el,portrait=false){
  <path d="M61 43Q76 30 119 36Q169 30 179 43L172 69Q163 80 135 73L120 63L105 73Q75 81 68 69Z" fill="url(#lens)" stroke="#392e32" stroke-width="7"/>
  <path d="M78 60L94 41M87 67L108 42M142 64L161 41" stroke="#bdfcff" stroke-width="5" opacity=".65"/></g>
  ${[0,1].map(i=>`<g transform="${i?'translate(240) scale(-1 1)':''}"><path d="M67 90Q75 82 89 85" fill="none" stroke-width="5"/><g class="eyes"><ellipse cx="84" cy="107" rx="13" ry="17" fill="#241923"/><path fill="#a15724" stroke="none" d="M75 113Q84 118 93 113Q84 129 75 113"/><circle cx="80" cy="101" r="5.5" fill="white" stroke="none"/><circle cx="90" cy="110" r="2.2" fill="#fff" stroke="none"/></g><ellipse cx="61" cy="125" rx="10" ry="4.5" fill="#ff9474" stroke="none"/></g>`).join('')}
- <path d="M105 136Q120 146 135 136Q122 164 105 136Z" fill="#672535" class="mouth"/>
+ <path d="M109 136Q120 136 131 136Q120 136 109 136Z" fill="#672535" class="mouth"/>
  <path d="M103 134Q111 142 120 133Q129 142 137 134" fill="none"/>
  <path fill="#281a21" d="M108 122Q120 117 132 122Q131 131 120 133Q109 130 108 122Z"/><path d="M114 124h5" stroke="#eee" stroke-width="2"/>
  </g></g></g></svg>`;
@@ -42,6 +42,10 @@ export function fox(el,portrait=false){
  turn('arm',155,173,wave?-64+17*sin(t*8):-7+22*sin(t*3)-v*27);
  node('torso').setAttribute('transform','translate(0 '+(2*sin(3*t))+')');
  eyes.forEach(e=>e.setAttribute('transform',`translate(0 107) scale(1 ${blink*.95+.05}) translate(0 -107)`));
- node('mouth').setAttribute('transform',`translate(0 136) scale(${1-.36*v} ${.04+v}) translate(0 -136)`);
+ // The muzzle and nose share the same local centre. Only the lower jaw moves.
+ const open=Math.min(1,Math.max(0,v));
+ const mouth=node('mouth'), half=11-3*open;
+ mouth.setAttribute('visibility',open<.045?'hidden':'visible');
+ mouth.setAttribute('d',`M${120-half} 136 Q120 132 ${120+half} 136 Q120 ${137+22*open} ${120-half} 136Z`);
  };
 }

@@ -1,4 +1,4 @@
-import {fox} from './fox.js';
+import {fox} from './fox.js?v=3';
 const $=s=>document.querySelector(s),all=s=>document.querySelectorAll(s);
 const reduced=matchMedia('(prefers-reduced-motion:reduce)').matches;
 const menu=$('.menu'),nav=$('nav'),guide=$('.guide'),dialog=$('#dialog'),movie=$('video');
